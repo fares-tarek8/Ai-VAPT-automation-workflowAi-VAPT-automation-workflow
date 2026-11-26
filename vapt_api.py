@@ -237,3 +237,44 @@ def http_enum(
             status_code=502,
             detail="HTTP enumeration failed"
         ) from exc
+
+
+# ---------------------------------------------------------------------------
+# Agentic mode: the model drives the MCP server (see agent_host.py)
+# ---------------------------------------------------------------------------
+from agent_host import run_agent  # noqa: E402
+
+
+class AgentRunRequest(BaseModel):
+    target: str = Field(min_length=1, max_length=200)
+    authorized: bool
+    mode: Literal["ctf", "assessment"] = "assessment"
+    max_steps: int = Field(default=10, ge=1, le=20)
+
+
+@app.post("/agent/run")
+async def agent_run(
+    request: AgentRunRequest,
+    x_team_key: str = Header(default=""),
+):
+    if not hmac.compare_digest(x_team_key, TEAM_API_KEY):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    if not request.authorized:
+        raise HTTPException(status_code=403, detail="Authorization required")
+
+    # Fail fast on an obviously out-of-scope target. The MCP server re-checks
+    # every single tool call (scope, engagement window, call budget).
+    try:
+        validate_target(request.target, request.mode, "discover")
+    except ScopeError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    try:
+        return await run_agent(
+            client, MODEL, request.target, request.mode, request.max_steps
+        )
+    except Exception as exc:
+        import traceback
+        print("Agent run failed:")
+        traceback.print_exception(type(exc), exc, exc.__traceback__)
+        raise HTTPException(status_code=502, detail="Agent run failed") from exc
