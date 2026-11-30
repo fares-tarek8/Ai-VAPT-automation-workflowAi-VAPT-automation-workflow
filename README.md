@@ -1,82 +1,142 @@
 # AI-Assisted VAPT Automation Workflow
 
-An experimental AI-assisted Vulnerability Assessment and Penetration Testing (VAPT) project using FastAPI and NVIDIA NIM.
+An experimental AI-assisted Vulnerability Assessment and Penetration Testing (VAPT) project built using Python, FastAPI, NVIDIA NIM, and the Model Context Protocol (MCP).
+
+## Project Objectives
+
+- Integrate security assessment evidence into a unified workflow.
+- Generate structured security findings.
+- Use artificial intelligence to summarize and prioritize findings.
+- Enforce authorization and scope restrictions.
+- Provide security recommendations for human review.
 
 ## Current Features
 
-- FastAPI backend with a `/analyze` endpoint.
-- NVIDIA NIM integration for analyzing supplied security scan output.
-- Structured report validation using Pydantic.
-- Team API key authentication.
-- Target allowlist validation.
-- CTF and assessment modes with restricted action names.
-- Human review required for generated findings.
+### Backend and AI Integration
 
-**Important:** This version analyzes supplied scan output. It does not yet automatically execute discovery tools or perform vulnerability exploitation.
+- FastAPI backend.
+- NVIDIA NIM integration.
+- MCP-based tool architecture.
+- Pydantic response validation.
+- Team API key authentication.
+
+### Security Assessment Components
+
+- Nmap integration.
+- HTTP enumeration.
+- TLS configuration analysis.
+- Nuclei integration.
+- Website crawling and endpoint discovery.
+- Burp Suite MCP evidence integration.
+- HTTP security header analysis.
+
+### Reporting and Triage
+
+- Structured security findings.
+- Severity and confidence classification.
+- Evidence-based reporting.
+- Finding deduplication.
+- AI-generated summaries and recommendations.
+- Triage summary validation.
+- Crawl statistics and page inventory.
+- Mandatory human review.
+
+### Authorization and Safety
+
+- Target allowlist validation.
+- Engagement-based authorization.
+- Time-limited engagement records.
+- Tool-level permission management.
+- Tool-call budgets.
+- Hash-chained audit logging.
+- Fail-closed authorization checks.
+
+Execution-related functionality remains subject to security review.
+
+## Project Structure
+
+| File                 | Responsibility            |
+| -------------------- | ------------------------- |
+| `vapt_api.py`        | FastAPI backend           |
+| `agent_host.py`      | AI integration and triage |
+| `mcp_server.py`      | MCP tool interface        |
+| `engagement.py`      | Engagement authorization  |
+| `scope_manager.py`   | Target scope validation   |
+| `tools.py`           | Assessment components     |
+| `findings.py`        | Structured findings       |
+| `nmap_skill.py`      | Nmap integration          |
+| `http_enum_skill.py` | HTTP enumeration          |
+| `crawler.py`         | Website crawling          |
+| `burp_reader.py`     | Burp evidence retrieval   |
+| `burp_analysis.py`   | HTTP evidence analysis    |
+| `requirements.txt`   | Python dependencies       |
+| `test_triage.py`     | Triage validation tests   |
+| `tests/`             | Automated tests           |
 
 ## Requirements
 
-- Python 3.11 or a compatible Python version.
+- Python 3.11 or a compatible version.
 - Git.
-- An NVIDIA NIM API key.
-- A team API key chosen by the project operator.
+- NVIDIA NIM credentials.
+- Python dependencies listed in `requirements.txt`.
 
-## Setup
+External security integrations include Nmap, Nuclei and Burp Suite.
 
-### 1. Clone the repository
+## Installation
 
-```bash
-git clone https://github.com/fares-tarek8/Ai-VAPT-automation-workflow.git
-cd Ai-VAPT-automation-workflow
-```
-
-### 2. Create and activate a virtual environment
+Create and activate a virtual environment:
 
 ```bash
 python -m venv .venv
 source .venv/bin/activate
 ```
 
-### 3. Install dependencies
+Install Python dependencies:
 
 ```bash
 pip install -r requirements.txt
 ```
 
-### 4. Configure environment variables
-
-Set your own NVIDIA NIM API key and team API key. Do not commit credentials to Git.
+Verify dependencies:
 
 ```bash
-export NVIDIA_API_KEY="YOUR_NVIDIA_API_KEY"
-export TEAM_API_KEY="YOUR_TEAM_API_KEY"
-export TARGET_ALLOWLIST="192.0.2.0/24"
+python -m pip check
 ```
 
-The allowlist above is for documentation-only testing. Replace it with a narrowly scoped network you own or are explicitly authorized to assess before testing real devices.
+## Testing
 
-Each team member should use their own NVIDIA credentials where possible. The team API key should be shared only with trusted collaborators.
-
-### 5. Start the API
+Run the automated tests:
 
 ```bash
-uvicorn vapt_api:app --host 127.0.0.1 --port 8000
+python -m pytest tests/ -q
 ```
 
-Open the interactive API documentation at:
+Run the offline triage validation tests:
 
-http://127.0.0.1:8000/docs
+```bash
+python test_triage.py
+```
 
-The server listens on localhost by default. It is not remotely accessible with this configuration.
+The triage tests cover:
 
-## Safety Notes
+- Clean summaries.
+- Duplicated structured content.
+- Extra whitespace.
+- Empty summary rejection.
 
-- Only assess systems you own or have explicit permission to test.
-- The target allowlist is a technical restriction, not proof of authorization.
-- The current scope manager validates IP addresses and action names; it does not execute security tools.
-- Treat AI-generated findings as unverified until independently confirmed.
-- Never commit API keys, passwords, `.env` files, or virtual environments.
+## Security and Privacy
+
+- Only assess explicitly authorized systems.
+- Never commit API keys, passwords or access tokens.
+- Keep engagement records and audit logs outside version control.
+- Treat captured target data as untrusted.
+- Independently verify AI-generated findings.
+- Do not treat automated findings as proof of exploitation.
 
 ## Project Status
 
-Early development. Automated tool execution, verification workflows, and deployment hardening remain future work.
+The project is under active development.
+
+Backend integration, evidence collection, structured reporting and triage validation have been implemented. Additional security testing, authorization verification, evidence redaction and deployment hardening remain necessary.
+
+This project is intended for authorized security research and educational purposes.

@@ -19,9 +19,10 @@ typing-inspection==0.4.4
 typing_extensions==4.16.0
 urllib3==2.8.0
 uvicorn==0.54.0
-requests
-httpx
-mcp>=1.2,<2
+requests==2.34.2
+httpx==0.29.0
+mcp==1.30.0
+beautifulsoup4==4.15.0
 defusedxml
 cryptography
 pytest
