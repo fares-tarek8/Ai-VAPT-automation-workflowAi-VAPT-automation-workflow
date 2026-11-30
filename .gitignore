@@ -59,3 +59,9 @@ __pycache__/
 
 # Accidental terminal output file
 tatus --short
+
+# Local authorization records
+engagement.json
+
+# Testing cache
+.pytest_cache/
