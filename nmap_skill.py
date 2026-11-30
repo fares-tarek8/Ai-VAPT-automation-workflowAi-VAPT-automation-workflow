@@ -18,7 +18,7 @@ def nmap_discovery(target):
             "-sT",
             "-sV",
             "-Pn",
-            "-p", "22,80,443",
+            "-p", "22,80,443,8000,8080,8443",
             "--max-retries", "1",
             "--host-timeout", "60s",
             target

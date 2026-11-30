@@ -242,7 +242,7 @@ def http_enum(
 # ---------------------------------------------------------------------------
 # Agentic mode: the model drives the MCP server (see agent_host.py)
 # ---------------------------------------------------------------------------
-from agent_host import run_agent  # noqa: E402
+from agent_host import parse_target_input, run_agent  # noqa: E402
 
 
 class AgentRunRequest(BaseModel):
@@ -265,7 +265,8 @@ async def agent_run(
     # Fail fast on an obviously out-of-scope target. The MCP server re-checks
     # every single tool call (scope, engagement window, call budget).
     try:
-        validate_target(request.target, request.mode, "discover")
+        normalized = parse_target_input(request.target)["host"]
+        validate_target(normalized, request.mode, "discover")
     except ScopeError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 

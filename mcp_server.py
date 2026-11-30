@@ -13,8 +13,8 @@ from typing import Literal
 from mcp.server.fastmcp import FastMCP
 
 import tools as impl
-from engagement import authorize_call
-from findings import FindingStore, http_rules, nmap_rules, nuclei_findings, tls_rules
+from engagement import authorize_call, authorize_vuln_call
+from findings import FindingStore, http_rules, nmap_rules, nuclei_findings, tls_rules, endpoint_rules
 
 mcp = FastMCP(
     "ai-vapt",
@@ -32,10 +32,10 @@ def _brief(f):
             "status": f.status, "evidence": f.evidence[:3]}
 
 
-def _wrap(tool, target, args, runner):
+def _wrap(tool, target, args, runner, authorize=authorize_call):
     """authorize -> run (blocking, in a thread) -> never leak internals."""
     async def go():
-        dest = authorize_call(tool, target, args)
+        dest = authorize(tool, target, args)
         try:
             return dest, await asyncio.to_thread(runner, dest)
         except impl.ToolUnavailable as exc:
@@ -122,6 +122,122 @@ async def nuclei_scan(
     new = store.add_many(nuclei_findings(records, dest["target"]))
     return {"target": dest["target"], "templates_matched": len(records),
             "new_findings": [_brief(f) for f in new]}
+
+
+@mcp.tool()
+async def endpoint_discovery(
+    target: str,
+    protocol: Literal["http", "https"] = "https",
+    port: int | None = None,
+) -> dict:
+    """Passively probe a small built-in list of common paths (robots.txt,
+    admin panels, .env, .git/config, API docs, etc.) and report which exist.
+    Sends only plain GET requests, no payloads. Returns new findings."""
+    dest, records = await _wrap(
+        "endpoint_discovery", target, {"protocol": protocol, "port": port},
+        lambda d: impl.discover_endpoints(d, protocol, port),
+        authorize=authorize_vuln_call)
+    new = store.add_many(endpoint_rules(records, dest["target"]))
+    return {"target": dest["target"], "checked": len(records),
+            "found": [r for r in records if r["status_code"] not in (None, 404)],
+            "new_findings": [_brief(f) for f in new]}
+
+
+@mcp.tool()
+async def burp_evidence_read(target: str, count: int = 10) -> dict:
+    """Retrieve and analyze captured HTTP evidence from Burp's proxy history
+    for the given target. Read-only: does not send any requests itself,
+    only reads what Burp already captured (e.g. from manual browsing through
+    the proxy). Each record's Host header is independently verified against
+    the authorized target before being trusted as evidence -- unmatched
+    records are counted but never returned or logged. Requires Burp running
+    with the MCP extension enabled; this tool is optional and unrelated
+    tools (nmap_scan, http_enum, nuclei_scan, endpoint_discovery) work
+    without it. Returns new findings plus a breakdown of how many retrieved
+    records were valid, malformed, had no captured response, or were
+    rejected as out-of-scope."""
+    from burp_reader import read_burp_history, findings_from_evidence
+    try:
+        result = await read_burp_history(target, count)
+    except Exception as exc:
+        raise RuntimeError(f"burp_evidence_read failed: {type(exc).__name__}") from None
+
+    dest = result["dest"]
+    stats = result["stats"]
+    findings, skipped_unparseable = findings_from_evidence(
+        stats["valid_evidence"], dest["target"], protocol="http")
+    new = store.add_many(findings)
+
+    return {
+        "target": dest["target"],
+        "total_retrieved": stats["total_retrieved"],
+        "valid_evidence_count": len(stats["valid_evidence"]),
+        "malformed_count": stats["malformed_count"],
+        "no_response_count": stats["no_response_count"],
+        "rejected_out_of_scope_count": stats["rejected_out_of_scope_count"],
+        "skipped_unparseable": skipped_unparseable,
+        "new_findings": [_brief(f) for f in new],
+    }
+
+
+@mcp.tool()
+async def web_crawl(
+    target: str,
+    protocol: Literal["http", "https"] = "https",
+    port: int | None = None,
+    start_path: str = "/",
+    max_pages: int = 15,
+    max_depth: int = 2,
+    use_burp_proxy: bool = True,
+) -> dict:
+    """Bounded, read-only web crawler that discovers in-scope HTTP(S) pages
+    via GET requests, preserves non-HTTP links passively, optionally routes
+    traffic through Burp's local proxy, and generates standardized findings."""
+    import asyncio
+    import os
+    from crawler import CrawlConfig, crawl_target
+    from findings import Finding
+
+    bounded_pages = min(max(int(max_pages), 1), 50)
+    bounded_depth = min(max(int(max_depth), 0), 5)
+    proxy_url = (
+        os.environ.get("BURP_PROXY_URL", "http://127.0.0.1:8080").strip()
+        if use_burp_proxy
+        else None
+    )
+
+    cfg = CrawlConfig(
+        max_pages=bounded_pages,
+        max_depth=bounded_depth,
+        proxy_url=proxy_url or None,
+    )
+    try:
+        result = await asyncio.to_thread(
+            crawl_target, target, protocol, port, start_path, cfg
+        )
+    except Exception as exc:
+        raise RuntimeError(f"web_crawl failed: {type(exc).__name__}") from None
+
+    finding_objs = [
+        f if isinstance(f, Finding) else Finding.model_validate(f)
+        for f in result["findings"]
+    ]
+    new = store.add_many(finding_objs)
+
+    return {
+        "target": result["target"],
+        "seed_url": result["seed_url"],
+        "crawl_status": result["crawl_status"],
+        "burp_proxy_configured": result["burp_proxy_configured"],
+        "pages_crawled_count": len(result["pages_crawled"]),
+        "pages_crawled": result["pages_crawled"],
+        "discovered_http_links_count": len(result["discovered_http_links"]),
+        "non_http_links": result["non_http_links"][:25],
+        "out_of_scope_links_count": len(result["out_of_scope_links"]),
+        "blocked_redirects": result["blocked_redirects"],
+        "errors": result["errors"],
+        "new_findings": [_brief(f) for f in new],
+    }
 
 
 @mcp.tool()

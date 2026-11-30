@@ -110,6 +110,58 @@ def http_enum(dest, protocol="https", port=None):
 
 
 # --------------------------------------------------------------------------
+# endpoint discovery (passive -- known-path probing only, no payloads)
+# --------------------------------------------------------------------------
+DEFAULT_DISCOVERY_PATHS = [
+    "/robots.txt", "/sitemap.xml", "/.env", "/.git/config",
+    "/admin", "/admin/login", "/login", "/api", "/api/docs",
+    "/swagger.json", "/swagger-ui", "/.well-known/security.txt",
+    "/backup", "/config", "/.htaccess", "/wp-admin", "/wp-login.php",
+]
+
+
+def discover_endpoints(dest, protocol="https", port=None, paths=None):
+    if protocol not in ("http", "https"):
+        raise BadArgument("protocol must be http or https")
+    port = _check_port(port or (443 if protocol == "https" else 80))
+    name = _host(dest)
+    paths = paths or DEFAULT_DISCOVERY_PATHS
+    if len(paths) > 40:
+        raise BadArgument("too many paths requested (max 40)")
+
+    kwargs = dict(host=dest["ip"], port=port, maxsize=1, retries=False)
+    if protocol == "https":
+        pool = urllib3.HTTPSConnectionPool(
+            cert_reqs="CERT_NONE", assert_hostname=False,
+            server_hostname=dest["hostname"], **kwargs)
+    else:
+        pool = urllib3.HTTPConnectionPool(**kwargs)
+
+    results = []
+    try:
+        for path in paths:
+            if not path.startswith("/"):
+                continue
+            try:
+                resp = pool.request(
+                    "GET", path, headers={"Host": name, "User-Agent": "ai-vapt/0.2"},
+                    redirect=False, timeout=urllib3.Timeout(connect=5, read=10),
+                    preload_content=True)
+                results.append({
+                    "path": clean(path, 200),
+                    "status_code": resp.status,
+                    "content_length": len(resp.data or b""),
+                })
+            except Exception:
+                results.append({"path": clean(path, 200), "status_code": None,
+                                 "content_length": 0})
+    finally:
+        pool.close()
+
+    return results
+
+
+# --------------------------------------------------------------------------
 # nmap
 # --------------------------------------------------------------------------
 _PORTS_RE = re.compile(r"^\d{1,5}(-\d{1,5})?(,\d{1,5}(-\d{1,5})?)*$")
@@ -282,7 +334,7 @@ def build_nuclei_cmd(dest, protocol, port, tags, severity):
     # Pin the scan to the validated IP so nuclei cannot re-resolve DNS.
     url = f"{protocol}://{dest['ip']}:{port}/"
     cmd = ["nuclei", "-u", url, "-jsonl", "-silent", "-nc", "-duc", "-ni", "-omit-raw",
-           "-rl", "10", "-c", "5", "-timeout", "10", "-retries", "0",
+           "-rl", "50", "-c", "20", "-timeout", "5", "-retries", "0",
            "-tags", ",".join(tags), "-severity", ",".join(severity),
            "-exclude-tags", NUCLEI_EXCLUDE]
     if dest["hostname"]:
@@ -308,7 +360,13 @@ def nuclei_scan(dest, protocol="https", port=None, tags=None, severity=None):
         raise ToolUnavailable("nuclei is not installed on the MCP server host")
     port = port or (443 if protocol == "https" else 80)
     cmd = build_nuclei_cmd(dest, protocol, port, tags, severity)
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=600, check=False)
-    if proc.returncode != 0 and not proc.stdout.strip():
-        raise RuntimeError(f"nuclei failed (exit {proc.returncode})")
-    return parse_nuclei_jsonl(proc.stdout)
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=900, check=False)
+        stdout = proc.stdout or ""
+        if proc.returncode != 0 and not stdout.strip():
+            raise RuntimeError(f"nuclei failed (exit {proc.returncode})")
+    except subprocess.TimeoutExpired as exc:
+        stdout = (exc.stdout.decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or ""))
+        if not stdout.strip():
+            raise
+    return parse_nuclei_jsonl(stdout)

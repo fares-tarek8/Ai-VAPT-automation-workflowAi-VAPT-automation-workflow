@@ -168,6 +168,44 @@ _RISKY_PORTS = {
 _CVE = re.compile(r"(CVE-\d{4}-\d{4,7})\s+(\d+(?:\.\d+)?)")
 
 
+def endpoint_rules(records: list[dict], asset: str):
+    """Turn discovered-endpoint probe results into Info/Low findings.
+
+    This is detection only: a non-404 response means the path exists and
+    deserves a look, not that anything is vulnerable.
+    """
+    out = []
+    for rec in records:
+        status = rec.get("status_code")
+        path = rec["path"]
+        if status is None or status == 404:
+            continue
+        if status in (401, 403):
+            sev, title = "Info", f"Protected endpoint discovered: {path}"
+        elif 200 <= status < 300:
+            sev, title = "Low", f"Accessible endpoint discovered: {path}"
+        elif 300 <= status < 400:
+            sev, title = "Info", f"Redirecting endpoint discovered: {path}"
+        else:
+            continue
+        out.append(make_finding(
+            rule_id="ENDPOINT_DISCOVERED",
+            title=title,
+            category="Endpoint Discovery",
+            asset=asset,
+            severity=sev,
+            evidence=[f"{path} -> HTTP {status} ({rec.get('content_length', 0)} bytes)"],
+            source_tool="endpoint_discovery",
+            remediation="Confirm this endpoint is intended to be reachable; "
+                        "restrict or remove it if not, and ensure sensitive "
+                        "paths (e.g. .env, .git) are never served.",
+            status="observed",
+            confidence="high",
+            key=path,
+        ))
+    return out
+
+
 def _cvss_to_sev(score):
     if score >= 9.0:
         return "Critical"

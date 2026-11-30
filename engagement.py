@@ -57,6 +57,34 @@ MSF_LAB_TOOLS = MSF_READ_ONLY_TOOLS | {
     "msf_module_check",
     "msf_module_execute",
 }
+
+VULN_READ_ONLY_TOOLS = {
+    "endpoint_discovery",
+    "web_crawl",
+    "burp_evidence_read",
+    "sqli_passive_scan",
+    "xss_passive_scan",
+    "idor_passive_check",
+    "ssrf_passive_check",
+    "auth_passive_check",
+    "session_passive_check",
+    "jwt_passive_check",
+    "upload_passive_check",
+    "api_passive_scan",
+}
+
+VULN_ACTIVE_TOOLS = VULN_READ_ONLY_TOOLS | {
+    "sqli_active_probe",
+    "xss_active_inject",
+    "idor_active_probe",
+    "ssrf_active_probe",
+    "auth_active_bypass_attempt",
+    "session_active_fixation_test",
+    "jwt_active_forgery_test",
+    "upload_active_bypass_attempt",
+}
+
+
 TOOL_ACTION = {
     "nmap_scan": "discover",
     "http_enum": "enumerate",
@@ -97,6 +125,7 @@ def load_engagement(mode):
             "end": None,
             "allowed_tools": sorted(ALL_TOOLS),
             "allowed_msf_tools": sorted(MSF_LAB_TOOLS),
+            "allowed_vuln_tools": sorted(VULN_ACTIVE_TOOLS),
         }
 
     try:
@@ -115,6 +144,7 @@ def load_engagement(mode):
     data.setdefault("allowed_tools", sorted(ALL_TOOLS))
     # Assessment engagements must explicitly opt in to execution tools.
     data.setdefault("allowed_msf_tools", sorted(MSF_READ_ONLY_TOOLS))
+    data.setdefault("allowed_vuln_tools", sorted(VULN_READ_ONLY_TOOLS))
     return data
 
 
@@ -382,6 +412,132 @@ def authorize_msf_call(tool: str, target: str, args: dict | None = None, mode: s
         if isinstance(exc, ScopeError):
             raise
         raise ScopeError("Invalid Metasploit tool arguments.") from exc
+
+    audit({
+        "engagement": engagement_id,
+        "mode": mode,
+        "tool": tool,
+        "target": dest["target"],
+        "ip": dest["ip"],
+        "args": safe_args,
+        "outcome": "allowed",
+    })
+    return safe_args
+
+
+def authorize_vuln_call(tool: str, target: str, args: dict | None = None, mode: str | None = None) -> dict:
+    """Authorize a vulnerability-assessment tool call (passive or active tier).
+
+    Passive tools (VULN_READ_ONLY_TOOLS) only need engagement-level class
+    permission via allowed_vuln_tools. Active/exploitation-grade tools
+    (the rest of VULN_ACTIVE_TOOLS) additionally require the exact
+    "category:technique" pair to appear in VULN_ACTIVE_ALLOWLIST, an
+    operator-controlled env var -- mirroring MSF_MODULE_ALLOWLIST.
+
+    The target is supplied by the host from the original engagement request,
+    never taken from model-controlled tool arguments.
+    Returns sanitized arguments safe to pass to the underlying tool/session.
+    """
+    global _call_count
+    mode = mode or os.environ.get("VAPT_MODE", "assessment")
+    args = args or {}
+    engagement_id = None
+    safe_args = {}
+
+    try:
+        if tool not in VULN_ACTIVE_TOOLS:
+            raise ScopeError(f"Vulnerability tool '{tool}' is not permitted.")
+
+        if not isinstance(args, dict):
+            raise ScopeError("Vulnerability tool arguments must be an object.")
+
+        engagement = load_engagement(mode)
+        engagement_id = engagement["id"]
+
+        allowed = engagement.get("allowed_vuln_tools", [])
+        if tool not in allowed:
+            raise ScopeError(
+                f"Vulnerability tool '{tool}' is not allowed by this engagement."
+            )
+
+        if engagement.get("start") and engagement.get("end"):
+            now = datetime.now(timezone.utc)
+            if not (_parse_time(engagement["start"], "start") <= now
+                    <= _parse_time(engagement["end"], "end")):
+                raise ScopeError("Outside the engagement time window.")
+
+        dest = resolve_destination(target, mode, "assess")
+        if not _target_in_engagement(engagement, dest):
+            raise ScopeError(
+                f"Target {dest['target']} is not in the engagement scope."
+            )
+
+        # Active/exploitation-grade probes require an explicit second
+        # key-turn: the exact technique must be named by the operator.
+        if tool not in VULN_READ_ONLY_TOOLS:
+            technique = args.get("technique")
+            if not isinstance(technique, str) or not technique.strip() or len(technique) > 100:
+                raise ScopeError("Invalid or missing 'technique' for an active vulnerability tool.")
+
+            configured = {
+                item.strip()
+                for item in os.environ.get("VULN_ACTIVE_ALLOWLIST", "").split(",")
+                if item.strip()
+            }
+            pair = f"{tool}:{technique.strip()}"
+            if pair not in configured:
+                raise ScopeError(
+                    f"'{pair}' is not in VULN_ACTIVE_ALLOWLIST. Add it to the "
+                    "operator-controlled allowlist before running this probe."
+                )
+
+            payload = args.get("payload")
+            if payload is not None and (not isinstance(payload, str) or len(payload) > 2048):
+                raise ScopeError("Invalid payload for active vulnerability tool.")
+
+            safe_args = {
+                "technique": technique.strip(),
+                "payload": payload,
+            }
+        else:
+            safe_args = {}
+
+        # Never trust a model-supplied target/path; carry only what we resolved.
+        safe_args["target"] = dest["target"]
+        safe_args["ip"] = dest["ip"]
+        safe_args["hostname"] = dest.get("hostname")
+        if "path" in args:
+            path = args["path"]
+            if not isinstance(path, str) or len(path) > 2048:
+                raise ScopeError("Invalid path argument.")
+            safe_args["path"] = path
+
+    except (ScopeError, ValueError, TypeError) as exc:
+        audit({
+            "engagement": engagement_id,
+            "mode": mode,
+            "tool": tool,
+            "target": str(target)[:200],
+            "outcome": "denied",
+            "reason": str(exc),
+        })
+        if isinstance(exc, ScopeError):
+            raise
+        raise ScopeError("Invalid vulnerability tool arguments.") from exc
+
+    limit = int(os.environ.get("MAX_TOOL_CALLS", "40"))
+    with _lock:
+        if _call_count >= limit:
+            audit({
+                "engagement": engagement_id,
+                "mode": mode,
+                "tool": tool,
+                "target": dest["target"],
+                "outcome": "denied",
+                "reason": "call budget exhausted",
+            })
+            raise ScopeError(f"Tool call budget ({limit}) exhausted for this run.")
+        _call_count += 1
 
     audit({
         "engagement": engagement_id,

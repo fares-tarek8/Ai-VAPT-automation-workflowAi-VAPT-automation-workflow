@@ -53,11 +53,7 @@ def redact_cookie_values(headers):
 
     for name, value in headers.items():
         if name.lower() == "set-cookie":
-            safe_headers[name] = re.sub(
-                r"(?:(?<=^)|(?<=;))(\s*[^=;,\s]+\s*=\s*)[^;,\r\n]*",
-                lambda match: match.group(1) + "[REDACTED]",
-                value
-            )
+            safe_headers[name] = "[REDACTED]"
         else:
             safe_headers[name] = value
 
@@ -176,7 +172,7 @@ def http_enumeration(target, protocol="http"):
     return {
         "scope": scope,
         "status_code": status_code,
-        "headers": headers,
+        "headers": redact_cookie_values(headers),
         "security_headers": security_header_results,
         "cookies": cookie_results
     }
