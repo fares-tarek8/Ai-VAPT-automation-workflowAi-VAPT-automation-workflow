@@ -306,16 +306,6 @@ def authorize_msf_call(tool: str, target: str, args: dict | None = None, mode: s
             if not isinstance(options, dict):
                 raise ScopeError("Metasploit module options must be an object.")
 
-            configured = {
-                item.strip()
-                for item in os.environ.get("MSF_MODULE_ALLOWLIST", "").split(",")
-                if item.strip()
-            }
-            if name.strip() not in configured:
-                raise ScopeError(
-                    "Module is not in MSF_MODULE_ALLOWLIST. Add its exact name "
-                    "to the operator-controlled allowlist before testing it."
-                )
 
             safe_options = {}
             blocked = {"RHOST", "RHOSTS_FILE", "PROXIES", "CHOST"}

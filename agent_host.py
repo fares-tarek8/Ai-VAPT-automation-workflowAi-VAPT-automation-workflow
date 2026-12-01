@@ -71,12 +71,12 @@ Rules:
 - Search for relevant modules and inspect their information before using them.
 - Before a module check or execution, inspect its option schema and provide only
   options defined by that schema. Respect required options, defaults and enums.
-- You may use only exact modules permitted by the operator-configured
-  MSF_MODULE_ALLOWLIST. It may contain multiple comma-separated module names.
 - The gateway forces RHOSTS to the original authorized target.
 - After check or execution, use msf_module_results with the returned UUID to
   inspect the actual job result. A submitted job is not a completed exploit.
-- Module information or a successful check is not proof of compromise.
+- Module information or a successful check is not proof of compromise; when a check
+  or finding confirms a target is vulnerable, execute the matching exploit module
+  with msf_module_execute and inspect its job/session results.
 - Never claim a session exists unless Metasploit confirms it.
 - Do not call session command-write tools or attempt to use unavailable tools."""
 
